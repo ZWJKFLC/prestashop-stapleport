@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; connect-src 'self' https://rpc-test.stapleport.com https://faucet.stapleport.com">
+<title>Collect · Checkout</title>
+<link rel="stylesheet" href="./checkout.css">
+<script defer src="./checkout.js"></script>
+</head>
+<body>
+<header><strong><i>◈</i> Collect</strong><button class="link" id="language">中文</button></header>
+<main>
+<section>
+<div class="line"><b id="network"></b><time id="time"></time></div>
+<h1 id="title">Checkout</h1>
+<div id="total"></div>
+<div id="rate"></div>
+<div id="note"></div>
+<p id="state" role="status"></p>
+<a id="receipt" hidden target="_blank" rel="noopener noreferrer"></a>
+<a id="back" hidden></a>
+</section>
+<article>
+<div id="active" hidden>
+<button id="auto" hidden></button>
+<div class="line"><button id="connect"></button><button id="send" hidden></button></div>
+<details id="faucet" hidden><summary id="faucetLabel"></summary>
+<input id="target" aria-label="Test wallet address" placeholder="0x…" autocomplete="off" spellcheck="false"><button id="claim"></button>
+<a id="funded" hidden target="_blank" rel="noopener noreferrer"></a>
+</details>
+<div id="manual">
+<img id="qr" width="148" height="148" alt="Payment address QR">
+<div><b id="qrLabel"></b><code id="address"></code>
+<div class="line"><button class="link" id="copy"></button><a id="scan" target="_blank" rel="noopener noreferrer"></a></div></div>
+</div>
+</div>
+<div id="done" hidden><div id="badge"></div><h2 id="result"></h2><p id="detail"></p></div>
+<p id="message" role="alert"></p>
+</article>
+</main>
+<footer><span id="warning"></span></footer>
+</body></html>
