@@ -6,6 +6,7 @@ use Stapleport\Presta\Collect;
 defined('_PS_VERSION_') or exit;
 if (PHP_VERSION_ID >= 80100) {
     require_once __DIR__.'/Collect.php';
+    require_once __DIR__.'/Payment.php';
 }
 
 class Stapleport extends PaymentModule
@@ -14,7 +15,7 @@ class Stapleport extends PaymentModule
     {
         $this->name = 'stapleport';
         $this->tab = 'payments_gateways';
-        $this->version = '1.0.1';
+        $this->version = '1.0.2';
         $this->author = 'ZWJKFLC';
         $this->controllers = ['checkout'];
         $this->bootstrap = true;
@@ -43,7 +44,27 @@ class Stapleport extends PaymentModule
                 checked BIGINT NOT NULL,
                 id_order INT UNSIGNED NULL,
                 PRIMARY KEY (id_cart,mode)
-            ) ENGINE=InnoDB');
+            ) ENGINE=InnoDB')
+            && $this->installHistory();
+    }
+
+    public function installHistory(): bool
+    {
+        return Db::getInstance()->execute('CREATE TABLE IF NOT EXISTS `'._DB_PREFIX_.'stapleport_archive` (
+            id_cart INT UNSIGNED NOT NULL,
+            mode VARCHAR(4) NOT NULL,
+            id_shop INT UNSIGNED NOT NULL,
+            id_customer INT UNSIGNED NOT NULL,
+            fingerprint CHAR(64) NOT NULL,
+            ref VARCHAR(40) NOT NULL PRIMARY KEY,
+            channel CHAR(32) NOT NULL UNIQUE,
+            payload TEXT NOT NULL,
+            state VARCHAR(12) NOT NULL,
+            checked BIGINT NOT NULL,
+            archived BIGINT NOT NULL,
+            INDEX (id_cart, mode, state),
+            INDEX (state, archived)
+        ) ENGINE=InnoDB');
     }
 
     public function uninstall()
@@ -77,18 +98,22 @@ class Stapleport extends PaymentModule
             <button class="btn btn-primary" name="sp_save">Save</button></form>';
     }
 
-    public function terms(): array
+    public function terms(bool $scheduled = false): array
     {
         $ctx = $this->context;
         $cart = $ctx->cart;
         $mode = Configuration::get('STAPLEPORT_MODE');
         $address = (string)Configuration::get('STAPLEPORT_TREASURY');
-        if (!$this->active || !$ctx->customer->isLogged() || !$cart->id
+        $worker = $scheduled && PHP_SAPI === 'cli';
+        $eligible = $worker
+            ? $ctx->customer->id && $ctx->customer->active && !$ctx->customer->is_guest && !$ctx->customer->deleted
+            : $ctx->customer->isLogged();
+        if (!$this->active || !$eligible || !$cart->id
             || (int)$cart->id_customer !== (int)$ctx->customer->id || (int)$cart->id_shop !== (int)$ctx->shop->id
             || !$cart->id_address_delivery || !$cart->id_address_invoice || !$cart->id_carrier
             || !in_array($mode, ['test','live'], true) || !Collect::valid_treasury($address)
             || ($mode === 'live' && (!Configuration::get('PS_SSL_ENABLED') || !Configuration::get('PS_SSL_ENABLED_EVERYWHERE')))
-            || (!Tools::usingSecureMode() && !($mode === 'test' && preg_match('/^127\.0\.0\.1(:\d+)?$/D', $_SERVER['HTTP_HOST'] ?? '')))
+            || (!$worker && !Tools::usingSecureMode() && !($mode === 'test' && preg_match('/^127\.0\.0\.1(:\d+)?$/D', $_SERVER['HTTP_HOST'] ?? '')))
             || (int)$cart->id_currency !== (int)$ctx->currency->id || $ctx->currency->iso_code !== 'USD'
             || $cart->orderExists() || !$cart->checkQuantities() || !$cart->secure_key
             || !hash_equals($ctx->customer->secure_key, $cart->secure_key)) {

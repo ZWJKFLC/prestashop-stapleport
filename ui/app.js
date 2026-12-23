@@ -10,7 +10,7 @@ const t = (en,cn) => zh ? cn : en
 let a, account, busy=false, polling=false, submitted=false, state='loading', rate='', issue=''
 const id = new URLSearchParams(location.search).get('sp_order')
 const statusPath = location.pathname + location.search + '&sp_status=1'
-let expectedAddress, qrImage, refreshed=0, generation=0, reserved=false
+let expectedAddress, qrImage, refreshed=0, generation=0, reserved=''
 const lock = ()=>'collect:sent:'+a.id
 function link(el,hash) {
   if (!validHash(hash)) return
@@ -22,7 +22,7 @@ function remaining() {
   const s=Math.max(0,Math.ceil((a.expiresAt-Date.now())/1000))
   put('time',['pending','confirming','unavailable'].includes(state) ? [Math.floor(s/60),s%60].map(v=>String(v).padStart(2,'0')).join(':') : '')
   if (state==='pending' && (!s || Date.now()-refreshed>=10000)) {
-    state=s?'unavailable':'expired'
+    state='unavailable'
     draw()
   }
 }
@@ -73,6 +73,10 @@ function draw() {
   put('badge',paid?'✓':'!')
   put('result',labels[state])
   put('detail',test?t('No fulfillment. Test coins have no monetary value.','未触发发货，测试币没有实际价值。'):paid?t('The shop verifies settlement separately.','商户将独立核验到账结果。'):t('Contact the shop before taking any further action.','请先联系商户核对。'))
+  if (state==='expired' && !submitted) put('detail',t(
+    'If you sent funds, contact the shop. Otherwise return to checkout after two minutes for a new address, subject to verification.',
+    '已经转账请联系商户核对。未转账可在过期两分钟后返回商店重新结账，核验通过后才会生成新地址。'))
+  if (state==='expired' && submitted) put('detail',t('Check your wallet and contact the shop. Do not pay again.','请检查钱包并联系商户，切勿重复转账。'))
   put('message',issue)
   for (const b of document.querySelectorAll('button:not(#language)')) b.disabled=busy || state==='loading'
   remaining()
@@ -121,34 +125,68 @@ async function preflight() {
   state=await check()
   assert(ticket===generation && !document.hidden && state==='pending' && Date.now()+15000<a.expiresAt && !localStorage.getItem(lock()))
 }
-async function protect() {
-  const reserve=async()=>{
-    await preflight()
-    localStorage.setItem(lock(),'waiting')
-    submitted=reserved=true
-    draw()
+async function reserve(key,claim) {
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open('collect:checkout',1)
+    let cancelled=false
+    open.onerror=open.onblocked=()=>{
+      cancelled=true
+      reject(Error('Storage unavailable'))
+    }
+    open.onupgradeneeded=()=>open.result.createObjectStore('payments')
+    open.onsuccess=()=>{
+      const db=open.result
+      if (cancelled) return db.close()
+      try {
+        const tx=db.transaction('payments','readwrite')
+        tx.onabort=()=>reject(Error('Storage unavailable'))
+        tx.objectStore('payments').get(key).onsuccess=()=>{
+          try { resolve(claim()) } catch (error) { reject(error) }
+        }
+      } catch(error) { reject(error) }
+      finally { db.close() }
+    }
+  })
+}
+async function protect(verify,send) {
+  await preflight()
+  const ticket=generation
+  const key=lock()
+  const claim=()=>{
+    assert(ticket===generation && !document.hidden && state==='pending' && !submitted &&
+      Date.now()-refreshed<10000 && Date.now()+15000<a.expiresAt && !localStorage.getItem(key))
+    reserved='waiting:'+crypto.randomUUID()
+    localStorage.setItem(key,reserved)
+    submitted=true
+    return send()
   }
-  if (navigator.locks) await navigator.locks.request(lock(),reserve)
-  else await reserve()
+  if (navigator.locks) return navigator.locks.request(key,{ifAvailable:true},async held=>{
+    assert(held)
+    await verify()
+    return claim()
+  })
+  await verify()
+  return reserve(key,claim)
 }
 function action(id,fn) {
   $(id).onclick=async()=>{
     if (busy || document.hidden || !a?.address || state!=='pending' || submitted) return
-    reserved=false
+    reserved=''
     busy=true
     issue=t('Working…','处理中…')
     draw()
     try { await fn(); issue='' }
     catch(e) {
-      if (e.code===4001 && id==='send' && reserved && localStorage.getItem(lock())==='waiting') {
+      if (e?.code===4001 && id==='send' && reserved && localStorage.getItem(lock())===reserved) {
         localStorage.removeItem(lock())
         submitted=false
       }
+      if (['send','auto'].includes(id) && !submitted && state==='pending') state='unavailable'
       issue=submitted?t('Check the transaction before retrying.','请先核对交易，勿重复支付。'):
         id==='connect'?t('Open in an EVM wallet browser and approve connection.','请使用支持 EVM 的钱包浏览器并授权连接。'):
         t('Could not complete. Check wallet, address, network or faucet limits.','未能完成，请核对钱包、地址、网络或水龙头限额。')
     }
-    finally {busy=false;draw()}
+    finally {busy=false;draw(); if (['send','auto'].includes(id) && state==='unavailable') poll()}
   }
 }
 $('language').onclick=()=>{zh=!zh;draw()}

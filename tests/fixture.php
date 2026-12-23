@@ -37,6 +37,7 @@ function prepareOrder(bool $test, int $id): void
 {
     global $order, $failure, $rpc, $height, $hook;
     $GLOBALS['clockOffset'] = 0;
+    $GLOBALS['snapshotWallet'] = WALLET;
     $failure = '';
     $rpc = 0;
     $height = '0x1';
@@ -86,6 +87,7 @@ function curl_exec(object $handle): bool
                     '0x16c171e909c29d86267150f004bdd26a6b0d2743']]];
         } else {
             if (isset($handle->body)) {
+                $order['wallet_address'] = $GLOBALS['snapshotWallet'];
                 verify($handle->body['treasury'] === $order['treasury'] && $handle->body['chain_id'] === $order['chain_id'], 'order binding');
                 $order['channel'] = $handle->body['channel'];
             } elseif ($hook) {
@@ -96,6 +98,11 @@ function curl_exec(object $handle): bool
     } else {
         if ($failure === 'rpc' || ($failure === 'block' && count($handle->body) === 1)) {
             return false;
+        }
+        if (count($handle->body) === 3 && isset($GLOBALS['onNewChannel'])) {
+            $new = $GLOBALS['onNewChannel'];
+            unset($GLOBALS['onNewChannel']);
+            $new();
         }
         $reply = [];
         $hex = dechex($rpc);
@@ -110,10 +117,10 @@ function curl_exec(object $handle): bool
                 'eth_getCode'=>'0x01',
                 'eth_call'=>match (substr($params[0]['data'], 0, 10)) {
                     '0xe51a9fea'=>$words('1'),
-                    '0xe79bd9dd'=>$words(substr(WALLET, 2)),
+                    '0xe79bd9dd'=>$words(substr($GLOBALS['snapshotWallet'], 2)),
                     '0x313ce567'=>$words('12'),
                     '0x25b9516b'=>$words('20','1','20','40',$hex,'1',substr($order['path'],2),
-                        substr($order['token']['address'],2),substr(WALLET,2),$hex,'0',$hex),
+                        substr($order['token']['address'],2),substr($GLOBALS['snapshotWallet'],2),$hex,'0',$hex),
                 },
             };
             $reply[] = ['jsonrpc'=>'2.0', 'id'=>$call['id'], 'result'=>$result];
