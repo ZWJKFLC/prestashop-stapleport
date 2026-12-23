@@ -14,7 +14,7 @@ class Stapleport extends PaymentModule
     {
         $this->name = 'stapleport';
         $this->tab = 'payments_gateways';
-        $this->version = '1.0.0';
+        $this->version = '1.0.1';
         $this->author = 'ZWJKFLC';
         $this->controllers = ['checkout'];
         $this->bootstrap = true;

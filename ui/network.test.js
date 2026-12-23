@@ -55,3 +55,18 @@ test('no faucet or automatic payment on BSC',async()=>{
   await assert.rejects(automatic(bsc,()=>{}),/Verification failed/)
   await assert.rejects(claim(bsc,from),/Verification failed/)
 })
+
+test('no transfer when the server rejects a stale checkout',async()=>{
+  const w=provider()
+  await assert.rejects(send(bsc,w,from,()=>{throw Error('No longer payable')}),/No longer payable/)
+  assert.equal(w.tx,undefined)
+})
+test('no transfer when account changes during verification',async()=>{
+  const w=provider()
+  await assert.rejects(send(bsc,w,from,()=>{
+    w.protected=true
+    const call=w.request.bind(w)
+    w.request=async args=>args.method==='eth_accounts'?[sp.address]:call(args)
+  }),/Verification failed/)
+  assert.equal(w.tx,undefined)
+})

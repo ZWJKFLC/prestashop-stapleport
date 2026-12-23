@@ -59,7 +59,7 @@ class StapleportCheckoutModuleFrontController extends ModuleFrontController
                     $this->requireValid($db->insert('stapleport', [
                         'id_cart'=>$id,'mode'=>$mode,'id_shop'=>(int)$this->context->shop->id,
                         'id_customer'=>(int)$this->context->customer->id,'fingerprint'=>$terms['fingerprint'],
-                        'ref'=>$invoice['id'],'channel'=>$invoice['channel'],'state'=>'pending','checked'=>time(),
+                        'ref'=>$invoice['id'],'channel'=>$invoice['channel'],'state'=>empty($invoice['observed'])?'pending':'confirming','checked'=>time(),
                         'payload'=>pSQL(json_encode($invoice, JSON_THROW_ON_ERROR)),
                     ]));
                     $row = $db->getRow('SELECT * FROM `'._DB_PREFIX_."stapleport` WHERE $where", false);
@@ -70,8 +70,11 @@ class StapleportCheckoutModuleFrontController extends ModuleFrontController
             $this->requireValid($i['id'] === $row['ref'] && $i['chain'] === $collect->chain
                 && $i['channel'] === $row['channel'] && $i['treasury'] === Configuration::get('STAPLEPORT_TREASURY')
                 && (!isset($terms) || $i['amount'] === $terms['amount']));
+            if (!$post) {
+                $this->requireValid(hash_equals($row['ref'], $_GET['sp_ref'] ?? ''));
+            }
             if ($post) {
-                $url = $this->context->link->getModuleLink('stapleport', 'checkout', ['sp_order'=>$id], Tools::usingSecureMode());
+                $url = $this->context->link->getModuleLink('stapleport', 'checkout', ['sp_order'=>$id,'sp_ref'=>$row['ref']], Tools::usingSecureMode());
                 header('Location: '.$url, true, 303);
             } elseif (!$status) {
                 header('Content-Type: text/html; charset=utf-8');
@@ -79,34 +82,7 @@ class StapleportCheckoutModuleFrontController extends ModuleFrontController
             } else {
                 $code = 503;
                 header('Content-Type: application/json');
-                if (in_array($row['state'], ['pending','confirming'], true) && (int)$row['checked'] <= time()-4) {
-                    $state = $collect->check($i);
-                    $this->requireValid(in_array($state, ['pending','confirming','expired','review',$test?'simulated':'paid'], true));
-                    $advance = !$test && $state === 'paid';
-                    $this->requireValid($db->update('stapleport', ['state'=>$advance?'review':$state,'checked'=>time()],
-                        $where." AND state IN ('pending','confirming')") && $db->Affected_Rows() === 1);
-                    if ($advance) {
-                        $this->context->cart = new Cart($id);
-                        $this->requireValid($this->module->terms() === $terms && time() < $i['expires']);
-                        $this->module->validateOrder($id, (int)Configuration::get('PS_OS_PAYMENT'), (float)$i['amount'],
-                            $this->module->displayName, null, ['transaction_id'=>$i['id']], (int)$this->context->currency->id,
-                            false, $this->context->customer->secure_key);
-                        $order = new Order((int)$this->module->currentOrder);
-                        $this->requireValid($order->module === 'stapleport' && (int)$order->id_cart === $id
-                            && (int)$order->current_state === (int)Configuration::get('PS_OS_PAYMENT')
-                            && number_format($order->total_paid, 2, '.', '') === $i['amount']);
-                        $this->requireValid($db->update('stapleport', ['state'=>'paid','id_order'=>(int)$order->id], $where." AND state='review'")
-                            && $db->Affected_Rows() === 1);
-                    }
-                    $row['state'] = $state;
-                }
-                echo json_encode([
-                    'invoice'=>['id'=>$i['id'],'amount'=>$i['amount'],'address'=>$i['wallet'],'chainId'=>$i['chain'],
-                        'expiresAt'=>$i['expires']*1000,'symbol'=>$test?'USDSP':'USDT',
-                        'token'=>$test?'0x0000000000000000000000000000000000000000':'0x55d398326f99059fF775485246999027B3197955'],
-                    'state'=>$row['state'] === 'simulated'?'test_paid':$row['state'], 'rate'=>'USD',
-                    'back'=>$this->context->link->getPageLink($row['state']==='paid'?'history':'order', Tools::usingSecureMode()),
-                ], JSON_THROW_ON_ERROR);
+                echo json_encode($this->checkoutStatus($id, $where, $row, $i, $terms ?? null, $collect), JSON_THROW_ON_ERROR);
             }
         } catch (Throwable) {
             http_response_code($code);
@@ -117,5 +93,66 @@ class StapleportCheckoutModuleFrontController extends ModuleFrontController
             }
         }
         exit;
+    }
+
+    private function checkoutStatus(int $id, string $where, array $row, array $i, ?array $terms, Collect $collect): array
+    {
+        $db = Db::getInstance();
+        $test = $collect->test;
+        if (in_array($row['state'], ['pending','confirming'], true)) {
+            // Save the first sign of funds even when another check fails later.
+            $observe = function () use ($db, $where, &$row): void {
+                if ($row['state'] === 'pending') {
+                    $this->requireValid($db->update('stapleport', ['state'=>'confirming','checked'=>time()],
+                        $where." AND state='pending'") && $db->Affected_Rows() === 1);
+                    $row['state'] = 'confirming';
+                }
+            };
+            $state = $collect->check($i, $observe);
+            if ($row['state'] === 'confirming') {
+                if ($state === 'pending') {
+                    $state = 'confirming';
+                } elseif ($state === 'expired') {
+                    $state = 'review';
+                }
+            }
+            $this->requireValid(in_array($state, ['pending','confirming','expired','review',$test?'simulated':'paid'], true));
+            $advance = !$test && $state === 'paid';
+            if ($state !== $row['state']) {
+                $this->requireValid($db->update('stapleport', ['state'=>$advance?'review':$state,'checked'=>time()],
+                    $where." AND state='".$row['state']."'") && $db->Affected_Rows() === 1);
+            }
+            if ($advance || $state === 'pending') {
+                // The cart or native order can change during the external verification.
+                $this->context->cart->clearCache();
+                Cart::resetStaticCache();
+                SpecificPrice::flushCache();
+                Configuration::loadConfiguration();
+                $this->context->cart = new Cart($id);
+                $this->requireValid($this->module->terms() === $terms && time() < $i['expires']
+                    && in_array('stapleport', array_column(Module::getPaymentModules(), 'name'), true));
+            }
+            if ($advance) {
+                $this->module->validateOrder($id, (int)Configuration::get('PS_OS_PAYMENT'), (float)$i['amount'],
+                    $this->module->displayName, null, ['transaction_id'=>$i['id']], (int)$this->context->currency->id,
+                    false, $this->context->customer->secure_key);
+                $order = new Order((int)$this->module->currentOrder);
+                $this->requireValid($order->module === 'stapleport' && (int)$order->id_cart === $id
+                    && (int)$order->id_customer === (int)$this->context->customer->id
+                    && (int)$order->id_shop === (int)$this->context->shop->id
+                    && (int)$order->current_state === (int)Configuration::get('PS_OS_PAYMENT')
+                    && number_format($order->total_paid, 2, '.', '') === $i['amount']);
+                $this->requireValid($db->update('stapleport', ['state'=>'paid','id_order'=>(int)$order->id], $where." AND state='review'")
+                    && $db->Affected_Rows() === 1);
+            }
+            $row['state'] = $state;
+        }
+        return [
+            'invoice'=>['id'=>$i['id'],'amount'=>$i['amount'],'address'=>$row['state']==='pending'?$i['wallet']:null,'chainId'=>$i['chain'],
+                'expiresAt'=>$i['expires']*1000,'symbol'=>$test?'USDSP':'USDT',
+                'token'=>$test?'0x0000000000000000000000000000000000000000':'0x55d398326f99059fF775485246999027B3197955'],
+            'state'=>$row['state'] === 'simulated'?'test_paid':$row['state'], 'rate'=>'USD',
+            'back'=>$this->context->link->getPageLink($row['state']==='paid'?'history':'order', Tools::usingSecureMode()),
+        ];
     }
 }

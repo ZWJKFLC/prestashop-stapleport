@@ -88,6 +88,7 @@ export async function send(a, wallet, from, protect) {
     {from,to:bscToken,value:'0x0',data:contracts.encodeFunctionData('transfer',[a.address,value])}
   assert(getAddress((await call('eth_accounts'))[0]) === from)
   await protect()
+  assert(getAddress((await call('eth_accounts'))[0]) === from)
   assert(await call('eth_chainId') === chainId)
   const hash = await call('eth_sendTransaction',[tx])
   assert(validHash(hash))
