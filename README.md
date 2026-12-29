@@ -72,4 +72,4 @@ Run `php tests/checkout.php` with PHP 8.1+, cURL and PDO SQLite for isolated car
 
 Run `npm ci && npm test && npm run build` in ui with a current Node.js LTS to test the wallet logic and rebuild the bundled checkout. The integration uses GPL version 2. See LICENSE, LICENSE-ISC for the reused checkout and THIRD_PARTY.txt for dependency notices.
 
-Use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT) for setup help. Keep keys, checkout links and customer details private.
+[Email agent@stapleport.com](mailto:agent@stapleport.com) for help with setup or a test payment. You can also use `/ask` in [Collect support on Discord](https://discord.gg/R2mCNM9GgT). Keep keys, recovery phrases, checkout links and customer details private.
